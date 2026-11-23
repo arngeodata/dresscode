@@ -81,6 +81,30 @@ class CandidateContact(BaseModel):
     linkedin: Optional[str] = None
 
 
+class ConsultantContact(BaseModel):
+    """The agency consultant who sent the CV in.
+
+    For builders that print the sender's own contact details on a cover sheet
+    (currently Rotate). Populated by the worker from the org_consultants table
+    and the job's sender_email — NEVER by Claude, and never inferred from the
+    CV or the email body.
+
+    That restriction is the whole point. A consultant who forwards a
+    candidate's own email carries the candidate's mobile number in the body,
+    and a regex over that body will eventually pick it up. Printing a
+    candidate's personal number on a client-facing cover sheet is the exact
+    thing suppress_contact_details exists to prevent, so the phone number is
+    only ever read from a row an operator put there deliberately.
+
+    email is always set (it is the authenticated sending address). name and
+    phone are null when the sender has no org_consultants row; a builder must
+    omit the line rather than substitute anything.
+    """
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+
+
 class ContentBlock(BaseModel):
     """A sub-heading inside a role or section, with the items printed under it.
 
@@ -138,6 +162,9 @@ class ExtraSection(BaseModel):
 
 class ParsedCV(BaseModel):
     candidate: CandidateContact = CandidateContact()
+    # Additive, and filled in by the worker after Claude returns. Builders that
+    # do not read it are unaffected.
+    consultant: ConsultantContact = ConsultantContact()
     summary: Optional[str] = None
     experience: list[ExperienceEntry] = []
     education: list[EducationEntry] = []

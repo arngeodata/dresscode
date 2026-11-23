@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.database import get_supabase
 from app.services.extractor import extract_text
 from app.services.claude import parse_cv
+from app.models import ConsultantContact
 from app.services.formatter import build_cv_docx
 from app.services.node_formatter import build_cv_with_node
 from app.services.emailer import send_formatted_cv, send_error_email
@@ -381,6 +382,42 @@ async def process_next_job():
         return
 
     _log_parsed_cv(job_id, org_id, profile_id, parsed_cv)
+
+    # ── Sending consultant's own contact details ──────────────────────────────
+    # Only Rotate's builder prints these today, but the field is on every
+    # ParsedCV so any builder can use it.
+    #
+    # The email address is the authenticated sender, so it is always right.
+    # The name and phone come from a row an operator created in
+    # org_consultants and from nowhere else. They are deliberately NOT scraped
+    # out of the email signature: a forwarded candidate email carries the
+    # candidate's own mobile in the body, and printing that on a cover sheet
+    # going to a client is precisely what suppress_contact_details exists to
+    # stop. An unknown sender gets null, and the builder omits the line.
+    parsed_cv.consultant = ConsultantContact(email=sender_email)
+    try:
+        con = (
+            supabase.table("org_consultants")
+            .select("name, phone")
+            .eq("org_id", org_id)
+            .eq("email", (sender_email or "").strip().lower())
+            .eq("active", True)
+            .limit(1)
+            .execute()
+        )
+        if con.data:
+            parsed_cv.consultant.name  = con.data[0].get("name")
+            parsed_cv.consultant.phone = con.data[0].get("phone")
+            logger.info(f"Consultant matched for {sender_email}")
+        else:
+            logger.info(
+                f"No org_consultants row for {sender_email} — cover sheet will "
+                f"show the email address only"
+            )
+    except Exception as e:
+        # Never fail a CV over this. A missing phone number costs a line on a
+        # cover sheet; a failed job costs the customer their CV.
+        logger.warning(f"org_consultants lookup failed for {sender_email}: {e}")
 
     # ── Fetch branded header image (if configured in style guide) ─────────────
     header_image_bytes = None

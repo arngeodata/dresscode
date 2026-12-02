@@ -34,7 +34,9 @@ class Settings(BaseSettings):
 
     # ── OCR fallback (scanned/image-only PDFs) ─────────────────────────────────
     ocr_enabled: bool = True    # DRESSCODE_OCR_ENABLED — kill-switch, no redeploy needed
-    ocr_max_pages: int = 10     # DRESSCODE_OCR_MAX_PAGES — cap pages OCR'd to bound latency
+    ocr_max_pages: int = 0      # DRESSCODE_OCR_MAX_PAGES — 0 = no cap. OCR only runs
+                                # on files that already failed text extraction, and
+                                # cutting those short loses the career history.
     ocr_dpi: int = 300          # DRESSCODE_OCR_DPI — 300 is the accuracy/speed sweet spot
 
     # ── App ───────────────────────────────────────────────────────────────────

@@ -31,6 +31,40 @@ _LO_TIMEOUT_SECONDS = 90
 # poppler-utils. Preferred PDF reader — see _extract_from_pdf for why.
 _PDFTOTEXT = shutil.which("pdftotext")
 _PDFTOTEXT_TIMEOUT_SECONDS = 60
+_PDFINFO = shutil.which("pdfinfo")
+
+# When a PDF's text layer is this thin, it is not a text layer worth having and
+# OCR runs instead.
+#
+# WHY THIS IS A PER-PAGE TEST AND NOT A TOTAL
+#
+# Amed Mohebbi's CV, 2 Dec 2026: five pages, two columns, fully detailed, and
+# exported from a design tool with the type CONVERTED TO OUTLINES. 2,600-3,900
+# vector curves per page, and the only real text was seven job-title fragments.
+# The candidate got a cover sheet with no name and a CV with no profile, no
+# dates, no bullets, no education and no skills. It failed silently and looked
+# plausible, which is the worst way to fail.
+#
+# The gate used to be `if text:` — plain truthiness — so any text at all
+# counted as success and OCR never ran.
+#
+# A total-character threshold does not fix it either. pdftotext -layout, which
+# is step 1 below and the one that actually runs, pulls 1,397 characters out of
+# Amed's file. A 1,000-character floor would still have passed it. What makes
+# that file wrong is 1,397 characters spread over FIVE pages:
+#
+#     Amed (outlined)  1,397 chars /  5 pages =   279 chars/page
+#     Rona (normal)    6,432 chars /  2 pages = 3,216 chars/page
+#
+# An order of magnitude apart, and independent of how long the CV is. 800 is
+# calibrated on those two measured files plus the implied text length of the
+# other 32 CVs in the log at the time, whose thinnest was ~2,850 characters
+# over 2-3 pages. It is a judgement, not a derived constant — retune it from
+# the character counts now logged on every extraction.
+MIN_CHARS_PER_PAGE = 800
+
+# Floor for the single-page case, where the per-page test has little to bite on.
+MIN_TEXT_CHARS = 600
 
 
 def extract_text(content_b64: str, content_type: str, filename: str) -> str:
@@ -123,19 +157,66 @@ def _extract_from_pdf(file_bytes: bytes) -> str:
     if not text:
         text = _pdf_via_pdfminer(file_bytes)
 
-    if text:
+    pages = _pdf_page_count(file_bytes)
+    per_page = len(text) / pages if pages else len(text)
+
+    if len(text) >= MIN_TEXT_CHARS and per_page >= MIN_CHARS_PER_PAGE:
+        logger.info(f"PDF text layer: {len(text)} chars over {pages} page(s) "
+                    f"({per_page:.0f}/page).")
         return text
 
-    # ── 4. No text layer at all → scanned document ──────────────────────────
+    # ── 4. Text layer unusable → scanned, or type converted to outlines ─────
+    #
+    # Reached for a PARTIAL text layer as well as an empty one. See
+    # MIN_CHARS_PER_PAGE: a designed CV can carry a few hundred real characters
+    # while every word that matters is a vector path.
+    logger.warning(
+        f"PDF text layer too thin: {len(text)} chars over {pages} page(s) "
+        f"({per_page:.0f}/page, need {MIN_CHARS_PER_PAGE}/page); attempting OCR."
+    )
+
     from app.config import get_settings
     if get_settings().ocr_enabled:
-        logger.info("PDF has no text layer; attempting OCR fallback.")
         ocr_text = _ocr_pdf(file_bytes)
-        if ocr_text:
-            logger.info(f"OCR fallback recovered {len(ocr_text)} chars.")
+        if len(ocr_text) > len(text):
+            # Strictly better than the text layer. If OCR somehow returns less,
+            # the original is kept rather than thrown away.
+            logger.info(f"OCR recovered {len(ocr_text)} chars "
+                        f"(text layer had {len(text)}).")
             return ocr_text
+        logger.warning(f"OCR returned {len(ocr_text)} chars, no better than the "
+                       f"text layer's {len(text)}; keeping the text layer.")
+    else:
+        logger.warning("OCR disabled (DRESSCODE_OCR_ENABLED); cannot recover this PDF.")
+
+    if text:
+        # Thin is still better than failing outright. It goes out looking
+        # sparse, which is the signal to triage the file by hand.
+        return text
 
     raise ValueError("PDF appears to be scanned/image-only — no extractable text found.")
+
+
+def _pdf_page_count(file_bytes: bytes) -> int:
+    """
+    Page count via poppler's pdfinfo, which is already a hard dependency on the
+    main extraction path. Returns 1 on any failure, which makes the per-page
+    test collapse to the plain MIN_TEXT_CHARS floor rather than misfiring.
+    """
+    if not _PDFINFO:
+        return 1
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "input.pdf")
+            with open(src, "wb") as fh:
+                fh.write(file_bytes)
+            proc = subprocess.run([_PDFINFO, src], capture_output=True, timeout=20)
+        for line in proc.stdout.decode("utf-8", "ignore").splitlines():
+            if line.startswith("Pages:"):
+                return max(1, int(line.split()[1]))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"pdfinfo page count failed ({e}); assuming 1 page.")
+    return 1
 
 
 def _pdf_via_pdftotext(file_bytes: bytes) -> str:
@@ -209,11 +290,15 @@ def _ocr_pdf(file_bytes: bytes) -> str:
     settings = get_settings()
 
     try:
+        # ocr_max_pages = 0 means no cap. A CV that needs OCR is already an
+        # exception, and truncating it to the first N pages loses exactly the
+        # career history that makes it worth formatting.
+        max_pages = settings.ocr_max_pages or None
         images = convert_from_bytes(
             file_bytes,
             dpi=settings.ocr_dpi,
             fmt="png",
-            last_page=settings.ocr_max_pages,
+            last_page=max_pages,
         )
     except Exception as e:
         logger.error(f"OCR rasterisation failed: {e}")

@@ -160,11 +160,40 @@ class ExtraSection(BaseModel):
     _coerce_blocks = field_validator("blocks", mode="before")(_none_to_list)
 
 
+class CoverSheet(BaseModel):
+    """The nine rows of Allen & York's page-1 cover sheet table.
+
+    These are NOT read from the CV. They come from what the consultant types
+    in the body of the email they attach the CV to, under the same headings
+    the table prints. Seven of the nine have no source in any CV at all
+    (who submitted it, their internal reference, salary, notice, eligibility),
+    which is why the table went out with seven empty rows for the consultant
+    to fill in by hand in Word.
+
+    Every field is a string exactly as the consultant typed it. Nothing here
+    is inferred, normalised or tidied: a salary is whatever they wrote,
+    currency, period and all. Where the email is silent or ambiguous the field
+    is None and the builder prints an empty row, which is what it did before.
+    """
+    submitted_by: Optional[str] = None
+    reference: Optional[str] = None
+    candidate_name: Optional[str] = None
+    work_eligibility: Optional[str] = None
+    current_salary: Optional[str] = None
+    salary_expectations: Optional[str] = None
+    notice_period: Optional[str] = None
+    location: Optional[str] = None
+    candidate_profile: Optional[str] = None
+
+
 class ParsedCV(BaseModel):
     candidate: CandidateContact = CandidateContact()
     # Additive, and filled in by the worker after Claude returns. Builders that
     # do not read it are unaffected.
     consultant: ConsultantContact = ConsultantContact()
+    # Additive, and filled in by the worker from the email body. Builders that
+    # do not read it are unaffected. Only allen_york.js reads it today.
+    cover_sheet: CoverSheet = CoverSheet()
     summary: Optional[str] = None
     experience: list[ExperienceEntry] = []
     education: list[EducationEntry] = []

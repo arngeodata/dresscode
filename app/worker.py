@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from app.config import get_settings
 from app.database import get_supabase
 from app.services.extractor import extract_text
-from app.services.claude import parse_cv
+from app.services.claude import parse_cv, parse_cover_sheet
 from app.models import ConsultantContact
 from app.services.formatter import build_cv_docx
 from app.services.node_formatter import build_cv_with_node
@@ -380,6 +380,23 @@ async def process_next_job():
         # Overloaded/timeout -> retry. Malformed JSON after its own retries -> stop.
         await _handle_error(job_id, sender_email, attempts, "Claude parsing failed", e)
         return
+
+    # ── Cover sheet from the email body ───────────────────────────────────────
+    # Seven of the nine rows on Allen & York's page-1 table have no source in
+    # any CV: who submitted it, their reference, eligibility, both salaries,
+    # notice. Those went out blank for the consultant to type into Word. They
+    # are typed in the email instead, under the headings the table prints.
+    #
+    # Runs before _log_parsed_cv so the result is visible in parsed_cv_log.
+    # NEVER fails the job: a blank cover sheet is what every CV got before
+    # this existed, so the worst case here is the old behaviour.
+    try:
+        cover, cs_in, cs_out = parse_cover_sheet(job.get("email_body") or "")
+        parsed_cv.cover_sheet = cover
+        tokens_in  += cs_in
+        tokens_out += cs_out
+    except Exception as e:
+        logger.warning(f"Cover sheet parse failed for job {job_id}: {e}")
 
     _log_parsed_cv(job_id, org_id, profile_id, parsed_cv)
 

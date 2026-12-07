@@ -213,6 +213,11 @@ async def handle_inbound(request: Request):
             # Reply-threading: reply from the address they wrote to, in their thread.
             "reply_to_address": recipient,
             "reply_subject": payload.Subject,
+            # The body is the ONLY source for a cover sheet's salary, notice,
+            # eligibility and reference: none of that is ever on a CV. Stored
+            # raw and parsed in the worker, not here, so a parse problem can
+            # never stop a CV being queued.
+            "email_body": payload.TextBody,
             "reply_message_id": payload.original_message_id(),
             # Which house style the worker must build with. Null for everyone
             # except reseller accounts.

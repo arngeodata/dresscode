@@ -121,7 +121,21 @@ class ContentBlock(BaseModel):
     heading: Optional[str] = None   # None for items printed before the first sub-heading
     items: list[str] = []
 
+    # Indent level of each item, parallel to `items`: 0 is the outer bullet,
+    # 1 is nested one step in. Gary Howe (4 Dec 2026) is the case this exists
+    # for — his Key Achievements run three deep, employer then project then
+    # task, and with nowhere to record the third level the parser flattened
+    # the lot and stamped the employer's name onto the front of all eight of
+    # its children.
+    #
+    # ADVISORY AND ADDITIVE. An absent, short or non-numeric entry means 0,
+    # so every CV parsed before this, and every flat list after it, renders
+    # exactly as it did. A builder that ignores the field is unaffected:
+    # `items` still holds every bullet, flat and in source order.
+    item_levels: list[int] = []
+
     _coerce_items = field_validator("items", mode="before")(_none_to_list)
+    _coerce_levels = field_validator("item_levels", mode="before")(_none_to_list)
 
 
 class ExperienceEntry(BaseModel):

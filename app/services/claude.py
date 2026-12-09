@@ -57,6 +57,8 @@ Rules:
 - LOSE NOTHING. Every sentence in the CV must appear somewhere in your output. If a sentence does not fit any field — a reason for leaving at the end of a paragraph, a note on notice period or availability, an aside — keep it where it was printed, as its own item in the list it belongs to. In particular, a REASON FOR LEAVING ("Reason for leaving: relocation of the job role.", "Reason for departure: redundancy.") is kept verbatim as an item in that role's responsibilities, in the position it appears in the source. Never drop the last sentence of a paragraph because it is not a duty.
 - REFERENCES AND REFEREES are an ordinary extra section. Capture the heading exactly as printed and each referee as ONE item, joining that referee's name, role, employer and contact details into a single string. A referee whose contact details are withheld is still a referee and is still kept: "Jonathan Thompson, Environment Agency (Groundwater and Contaminated Land Team Leader), Contact details on request" must appear as an item. Only when a References section contains nothing but a boilerplate line ("References available on request") is there no referee in it — capture the section with that line as its single item. A referee name split across two lines by the column layout is one name: rejoin it.
 - SUB-HEADINGS INSIDE A ROLE OR A SECTION. When a role's bullets are grouped under sub-headings — "Strategic Leadership", "Stakeholder Management", "Key Achievements" — ALSO fill responsibility_blocks: one block per group, in source order, each carrying the heading exactly as printed and that group's bullets. Bullets appearing before the first sub-heading go in a block whose heading is null. The responsibilities array must STILL contain every bullet, flat and in source order, exactly as it would if this field did not exist — responsibility_blocks is ADDITIONAL information, never a replacement, and a bullet must never appear in one but not the other. Return an empty list when the role has no sub-headings, which is the normal case. The identical contract applies to blocks inside an extra section.
+- A HEADING YOU TAKE OUT OF THE ITEMS MUST LAND IN blocks[].heading. NEVER DISCARD IT. Deciding a line is a heading rather than a bullet is a decision to MOVE it, never to delete it. Gary Howe (9 Dec 2026) lost "Helistrat Management Services – Marks & Spencer, Ann Summers" outright: it was correctly judged a heading, lifted out of the items, and then written nowhere, so the eight projects beneath it lost the only line saying who he did them for. If for any reason you cannot place a heading in blocks, LEAVE IT IN items where it was printed. A heading in the flat list is untidy; a heading in neither place is lost content, and lost content is the one thing that must never happen.
+- item_levels IS PART OF A BLOCK. Whenever a block's items came from more than one bullet tier, return item_levels alongside items: one integer per item, same order, 0 for the outer tier and 1 for the next one in. A block whose items are all one tier may omit it or return all zeros. This is how a third level is recorded at all — without it a three-tier list has nowhere to go but flat.
 - A SECTION THE CV PRINTS GOES TO EXACTLY ONE PLACE, WHOLE. Never take some of a section's lines into a typed field and leave the rest behind. Gary Howe (4 Dec 2026) prints one heading, "Qualifications", with two bullets under it: "6 O Level qualifications" and "Various IT training courses". The first was lifted into education and the second left in extra_sections, so one section on his CV became two sections ten lines apart in the output, and the reader is shown his O Levels and his IT courses as unrelated things.
   * education is for a section the CV ITSELF presents as education: a school, college or university record, with institutions and dates. If every line of a section belongs there, the whole section goes there and the section is not also emitted. If even one line does not fit, NONE of them move: keep the section intact in extra_sections with its own title and its lines in source order.
   * The test is the section as printed, not the individual line. "6 O Level qualifications" looks like education on its own, but it is sitting under the candidate's "Qualifications" heading beside a line about IT courses, so it stays there with its sibling.
@@ -90,7 +92,7 @@ Return this exact structure:
       "end_date": string | null,
       "responsibilities": [string],
       "responsibility_blocks": [
-        { "heading": string | null, "items": [string] }
+        { "heading": string | null, "items": [string], "item_levels": [int] }
       ]
     }
   ],
@@ -111,7 +113,7 @@ Return this exact structure:
       "title": string,
       "items": [string],
       "blocks": [
-        { "heading": string | null, "items": [string] }
+        { "heading": string | null, "items": [string], "item_levels": [int] }
       ]
     }
   ]

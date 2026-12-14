@@ -215,6 +215,12 @@ class CoverSheet(BaseModel):
 
 
 class ParsedCV(BaseModel):
+    # Which build of the parser prompt produced this. Written into
+    # parsed_cv_log, so "is the fix deployed?" is answered by reading one
+    # field instead of inferring it from whether the output looks right.
+    # 14 Dec 2026: three separate debugging rounds were spent unable to tell
+    # a prompt that had not shipped from one that had shipped and not worked.
+    prompt_version: Optional[str] = None
     candidate: CandidateContact = CandidateContact()
     # Additive, and filled in by the worker after Claude returns. Builders that
     # do not read it are unaffected.

@@ -10,6 +10,10 @@ from app.models import ParsedCV, CoverSheet
 
 logger = logging.getLogger(__name__)
 
+# Bump this on EVERY change to SYSTEM_PROMPT. It is stored on each parse so
+# the deployed build can be read straight out of the database.
+PROMPT_VERSION = "2026-12-14-nested-blocks-worked-example"
+
 SYSTEM_PROMPT = """You are a CV parsing assistant. Extract all information from the CV text provided and return it as a single valid JSON object.
 
 Rules:
@@ -58,18 +62,51 @@ Rules:
 - REFERENCES AND REFEREES are an ordinary extra section. Capture the heading exactly as printed and each referee as ONE item, joining that referee's name, role, employer and contact details into a single string. A referee whose contact details are withheld is still a referee and is still kept: "Jonathan Thompson, Environment Agency (Groundwater and Contaminated Land Team Leader), Contact details on request" must appear as an item. Only when a References section contains nothing but a boilerplate line ("References available on request") is there no referee in it — capture the section with that line as its single item. A referee name split across two lines by the column layout is one name: rejoin it.
 - SUB-HEADINGS INSIDE A ROLE OR A SECTION. When a role's bullets are grouped under sub-headings — "Strategic Leadership", "Stakeholder Management", "Key Achievements" — ALSO fill responsibility_blocks: one block per group, in source order, each carrying the heading exactly as printed and that group's bullets. Bullets appearing before the first sub-heading go in a block whose heading is null. The responsibilities array must STILL contain every bullet, flat and in source order, exactly as it would if this field did not exist — responsibility_blocks is ADDITIONAL information, never a replacement, and a bullet must never appear in one but not the other. Return an empty list when the role has no sub-headings, which is the normal case. The identical contract applies to blocks inside an extra section.
 - A HEADING YOU TAKE OUT OF THE ITEMS MUST LAND IN blocks[].heading. NEVER DISCARD IT. Deciding a line is a heading rather than a bullet is a decision to MOVE it, never to delete it. Gary Howe (9 Dec 2026) lost "Helistrat Management Services – Marks & Spencer, Ann Summers" outright: it was correctly judged a heading, lifted out of the items, and then written nowhere, so the eight projects beneath it lost the only line saying who he did them for. If for any reason you cannot place a heading in blocks, LEAVE IT IN items where it was printed. A heading in the flat list is untidy; a heading in neither place is lost content, and lost content is the one thing that must never happen.
-- item_levels IS PART OF A BLOCK. Whenever a block's items came from more than one bullet tier, return item_levels alongside items: one integer per item, same order, 0 for the outer tier and 1 for the next one in. A block whose items are all one tier may omit it or return all zeros. This is how a third level is recorded at all — without it a three-tier list has nowhere to go but flat.
+- NESTING IS HOW A THIRD LEVEL IS RECORDED. A block's `blocks` holds its sub-groups, each with its own heading and its own items. There is NO separate list of depths to keep in step with anything, and no counting: a line's depth is simply where it sits. Leave `blocks` empty whenever a block has no sub-groups.
 - A SECTION THE CV PRINTS GOES TO EXACTLY ONE PLACE, WHOLE. Never take some of a section's lines into a typed field and leave the rest behind. Gary Howe (4 Dec 2026) prints one heading, "Qualifications", with two bullets under it: "6 O Level qualifications" and "Various IT training courses". The first was lifted into education and the second left in extra_sections, so one section on his CV became two sections ten lines apart in the output, and the reader is shown his O Levels and his IT courses as unrelated things.
   * education is for a section the CV ITSELF presents as education: a school, college or university record, with institutions and dates. If every line of a section belongs there, the whole section goes there and the section is not also emitted. If even one line does not fit, NONE of them move: keep the section intact in extra_sections with its own title and its lines in source order.
   * The test is the section as printed, not the individual line. "6 O Level qualifications" looks like education on its own, but it is sitting under the candidate's "Qualifications" heading beside a line about IT courses, so it stays there with its sibling.
   * Reproduce the heading the CV used. Do not rename "Qualifications" to "Education", merge two headings into one, or split one heading into two.
-- BULLET DEPTH IS STRUCTURE, AND THE SOURCE DECIDES HOW DEEP. A list may run more than one level deep. Read the depth off the page and reproduce exactly that many levels — never fewer, never more.
-  * COUNT THE TIERS FIRST. Within a section or a role, look at which bullet markers appear and at what column each sits. Each distinct marker-and-column combination is one tier. A section showing only one marker is a FLAT list: leave blocks empty and put every line in the flat list. A section showing two markers, e.g. a filled bullet and then an "o" further right, has two tiers of bullet.
-  * THE MARKER NAMES THE TIER, THE COLUMN CONFIRMS IT. A filled bullet (•, ●, , *) is the outer tier; a hollow "o" or "○" is one step in; a dash or "▪" another. The same marker at roughly the same column is always the same tier. Allow two or three columns of drift — the same list often wobbles between column 3 and column 4 — and IGNORE the spaces between a marker and its text, which vary from one to seven and mean nothing.
-  * AN UNMARKED LINE SITTING ABOVE MARKED LINES, AT A SHALLOWER COLUMN, IS THEIR HEADING. It goes in blocks[].heading, not in the items. The lines beneath it are its items, each at the level its own marker gives it: 0 for the outer tier, 1 for the next one in, recorded position by position in item_levels.
-  * A LINE WITH NO MARKER, INDENTED TO ABOUT THE TEXT COLUMN OF THE LINE ABOVE, IS THAT LINE WRAPPING. Rejoin it. It is never a new item and never a new level. "facilities at a cost of 550K." under a bullet about baler houses is the tail of that bullet. Marker present means a new item; no marker means a continuation.
-  * NEVER INVENT A TIER THE SOURCE DOES NOT SHOW. However long a list runs, however much one item reads like a heading for the ones after it, if every line carries the same marker at the same column then it is one flat list and item_levels is all zeros or omitted. Depth is read, never inferred from meaning.
-  * THE FLAT LIST STAYS COMPLETE. items holds every line from every tier, in source order, exactly as the two-level contract already requires. item_levels runs parallel to it, one number per item.
+- BULLET DEPTH IS STRUCTURE, AND A DEEPER TIER BECOMES A NESTED BLOCK. A list may run more than one level deep. Reproduce exactly the depth the page shows, never more, never less.
+  * COUNT THE TIERS FIRST. Within a section or a role, look at which bullet markers appear and at what column each sits. Each distinct marker-and-column combination is one tier. A section showing only one marker is a FLAT list: put every line in items and leave blocks empty.
+  * THE MARKER NAMES THE TIER, THE COLUMN CONFIRMS IT. A filled bullet (•, ●, , *) is the outer tier; a hollow "o" or "○" is one step in; a dash or "▪" another. The same marker at roughly the same column is always the same tier. Allow two or three columns of drift — the same list often wobbles between column 3 and column 4 — and IGNORE the spaces between a marker and its text, which vary from one to seven and mean nothing.
+  * AN UNMARKED LINE SITTING ABOVE MARKED LINES, AT A SHALLOWER COLUMN, IS THEIR HEADING. It goes in blocks[].heading.
+  * A LINE THAT HAS MORE-INDENTED LINES UNDER IT BECOMES A BLOCK OF ITS OWN, nested inside the block it belongs to. Its heading is that line exactly as printed, and its items are the lines indented beneath it. Judge every line on its own and on one question only: does the line directly below it sit further in? That is the whole test.
+  * A LINE WITH NOTHING INDENTED UNDER IT IS JUST A LINE. At the outer tier it is a block with an EMPTY items list, or simply an item of its parent; either is right. SEVERAL SUCH LINES IN A ROW IS NORMAL AND COMMON. Do not reach for a pattern in which every heading is followed by a run of children. Gary Howe's CV (14 Dec 2026) ends one group with four outer bullets in a row, three of which have nothing under them at all; reading the first as a parent and the other three as its children is wrong, and is the single mistake this rule exists to stop.
+  * A LINE WITH NO MARKER, INDENTED TO ABOUT THE TEXT COLUMN OF THE LINE ABOVE, IS THAT LINE WRAPPING. Rejoin it. It is never a new line and never a new block. "facilities at a cost of 550K." under a bullet about baler houses is the tail of that bullet. Marker present means a new line; no marker means a continuation.
+  * NEVER INVENT A TIER THE SOURCE DOES NOT SHOW. However long a list runs, however much one item reads like a heading for the ones after it, if every line carries the same marker at the same column then it is one flat list. Depth is read off the page, never inferred from meaning.
+  * THE FLAT LIST STAYS COMPLETE AND THE NESTED BLOCKS REPEAT THEIR OWN LINES. The section's own items holds every line from every tier, flat and in source order, exactly as before. Each nested block ALSO lists its own lines again in its own items. That repetition is deliberate: the flat list carries the content, the nested blocks record the shape, and both are required. A block with sub-groups but an empty nested items list records nothing.
+  * WORKED EXAMPLE. Given this on the page:
+
+      Helistrat Management Services
+        ● Castle Donington
+               o Devised complete Waste Strategy.
+               o Implemented Waste Strategy
+        ● Bradford
+               o Project managed the above.
+        ● Zero Waste to Landfill
+        ● Closed Loop Recycling
+               o Milk bottles collected.
+
+    return exactly this shape:
+
+      {
+        "title": "Key Achievements",
+        "items": ["Castle Donington", "Devised complete Waste Strategy.", "Implemented Waste Strategy",
+                  "Bradford", "Project managed the above.", "Zero Waste to Landfill",
+                  "Closed Loop Recycling", "Milk bottles collected."],
+        "blocks": [
+          { "heading": "Helistrat Management Services", "items": [], "blocks": [
+              { "heading": "Castle Donington", "items": ["Devised complete Waste Strategy.", "Implemented Waste Strategy"], "blocks": [] },
+              { "heading": "Bradford", "items": ["Project managed the above."], "blocks": [] },
+              { "heading": "Zero Waste to Landfill", "items": [], "blocks": [] },
+              { "heading": "Closed Loop Recycling", "items": ["Milk bottles collected."], "blocks": [] }
+          ]}
+        ]
+      }
+
+    Three things to take from it. The section's items lists all eight lines, flat. Each inner block repeats its own lines in its own items. And "Zero Waste to Landfill" has nothing indented under it, so it is a block with an empty items list sitting BESIDE its siblings — it is never a parent of the blocks that follow it.
+  * AN EMPTY blocks LIST MEANS THE SOURCE SHOWED ONE BULLET TIER. If you saw two markers at two columns and returned "blocks": [] on the block that contains them, the structure has been thrown away. Check before you finish: did this section show a second, more-indented marker? Then its block must carry nested blocks.
 - NEVER REPEAT A HEADING AS A PREFIX ON ITS OWN CHILDREN. If the same words would begin two or more consecutive items, those words are a heading: put them in blocks[].heading ONCE and leave them off the items entirely. Gary Howe's Key Achievements came back as eight items each opening with the identical phrase "Helistrat Management Services – Marks & Spencer, Ann Summers" because the employer heading was copied onto every child instead of being kept as a heading. That is always wrong, in a role or in a section.
 - PROJECT, CLIENT AND PROGRAMME NAMES. Construction, engineering and project-management CVs are organised around named projects, and the project name is content, not decoration: drop it and the CV no longer says what the person actually worked on. THE CV DECIDES WHERE IT LIVES, NOT YOU. (a) A project named inside a role, heading that role's bullets, is a sub-heading of that role — put it in that role's responsibility_blocks with the heading exactly as printed, one block per project, in source order. This covers both a role with a single project and a role with several. (b) A role that lists its own duty bullets first and its projects afterwards is simply more than one block: heading null for the duties, then the projects under whatever the CV calls them. (c) Projects printed under their OWN top-level heading — "Selected Project Experience", "Key Projects", "Project Portfolio" — are a SECTION and belong in extra_sections with the title exactly as printed. Do NOT redistribute those into the roles above, even where you can tell which role a project belongs to. A project name is never silently dropped. A line naming a project that carries no employer and no dates of its own is a sub-heading of the role already in progress, never a new role.
 
@@ -92,7 +129,7 @@ Return this exact structure:
       "end_date": string | null,
       "responsibilities": [string],
       "responsibility_blocks": [
-        { "heading": string | null, "items": [string], "item_levels": [int] }
+        { "heading": string | null, "items": [string], "blocks": [ <this same shape, nested> ] }
       ]
     }
   ],
@@ -113,7 +150,7 @@ Return this exact structure:
       "title": string,
       "items": [string],
       "blocks": [
-        { "heading": string | null, "items": [string], "item_levels": [int] }
+        { "heading": string | null, "items": [string], "blocks": [ <this same shape, nested> ] }
       ]
     }
   ]
@@ -228,6 +265,7 @@ def parse_cv(raw_text: str) -> tuple[ParsedCV, int, int]:
 
             parsed_dict = _extract_json(content)
             parsed_cv = ParsedCV(**parsed_dict)
+            parsed_cv.prompt_version = PROMPT_VERSION
 
             logger.info(
                 f"CV parsed successfully. Tokens: {input_tokens} in / {output_tokens} out"

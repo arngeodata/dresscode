@@ -189,12 +189,21 @@ def send_limit_warning_email(to_email: str, org_name: str, cv_count: int, cv_lim
         booking = getattr(settings, "booking_url", None)
         support = getattr(settings, "dresscode_support_email", None)
 
+        # cv_count INCLUDES the CV being processed right now: inbound.py passes
+        # org.cv_count + 1, matching what worker.py already does for the usage
+        # line on the returned CV. So remaining can legitimately be 0 here —
+        # this is the last CV of the allowance and it IS going through.
+        # "just 0 remaining" reads as a contradiction next to "nearly at your
+        # limit", so the last one gets its own wording.
+        last_one = remaining <= 0
+
         body_text = (
             f"Hi {org_name},\n\n"
-            f"You've used {cv_count} of your {cv_limit} CVs this month - "
-            f"just {remaining} remaining.\n\n"
-            "Once the allowance is used, CVs sent to Dresscode are not processed "
-            "until the plan resets or you move up a plan.\n\n"
+            + f"You've used {cv_count} of your {cv_limit} CVs this month"
+            + (" - that was the last one.\n\n" if last_one
+               else f" - just {remaining} remaining.\n\n")
+            + "Once the allowance is used, CVs sent to Dresscode are not processed "
+            + "until the plan resets or you move up a plan.\n\n"
             "Need more this month? Just reply to this email"
             + (f", or book a time here: {booking}" if booking else "")
             + ".\n\n"
@@ -208,7 +217,11 @@ def send_limit_warning_email(to_email: str, org_name: str, cv_count: int, cv_lim
             To=to_email,
             Cc=support or None,
             ReplyTo=support or None,
-            Subject=f"You're nearly at your CV limit this month — {remaining} remaining",
+            Subject=(
+                "You've used your last CV this month"
+                if last_one
+                else f"You're nearly at your CV limit this month — {remaining} remaining"
+            ),
             TextBody=body_text,
         )
         return True

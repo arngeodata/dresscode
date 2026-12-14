@@ -219,6 +219,17 @@ async def handle_inbound(request: Request):
             "reply_to_address": recipient,
             "reply_subject": payload.Subject,
             "reply_message_id": payload.original_message_id(),
+            # The body is the ONLY source for a cover sheet's salary, notice,
+            # eligibility and reference: none of that is ever on a CV. Stored
+            # raw and parsed in the worker, not here, so a parse problem can
+            # never stop a CV being queued.
+            #
+            # LOST ONCE ALREADY (14 Dec 2026): a later edit to this file was
+            # built from a stale copy that predated this line, so it shipped
+            # without it and every cover sheet came back blank while looking
+            # like a parser fault. If you are editing this file, check this
+            # line survives.
+            "email_body": payload.TextBody,
             # Which house style the worker must build with. Null for everyone
             # except reseller accounts.
             "profile_id": profile["id"] if profile else None,

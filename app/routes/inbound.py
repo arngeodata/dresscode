@@ -176,11 +176,16 @@ async def handle_inbound(request: Request):
         if limit_check.status == LimitStatus.APPROACHING_CAP:
             # Process the CV and warn that the allowance is nearly used.
             logger.info(f"Approaching allowance for {org.name} ({org.cv_count}/{org.cv_limit})")
-            # Belt and braces: the warning is a courtesy. If it fails for any
-            # reason the CV must still go through. (It once raised on a missing
-            # setting and returned a 500 to Postmark, stalling the account.)
+            # COUNT THE CV IN HAND. org.cv_count is the count BEFORE this CV is
+            # recorded, so passing it raw told the sender a number one behind
+            # what they were actually doing: Emma Hawker (Allen & York, 14 Dec
+            # 2026) was told "you've used 14 CVs" while sending her fifteenth,
+            # then had her sixteenth refused, which read as losing a credit.
+            #
+            # This CV is being processed, so it counts. The log line above
+            # deliberately keeps the raw stored value for debugging.
             try:
-                send_limit_warning_email(sender_email, org.name, org.cv_count, org.cv_limit)
+                send_limit_warning_email(sender_email, org.name, org.cv_count + 1, org.cv_limit)
             except Exception as e:  # noqa: BLE001
                 logger.error(f"Limit warning email failed for {org.name}: {e}")
 
@@ -213,11 +218,6 @@ async def handle_inbound(request: Request):
             # Reply-threading: reply from the address they wrote to, in their thread.
             "reply_to_address": recipient,
             "reply_subject": payload.Subject,
-            # The body is the ONLY source for a cover sheet's salary, notice,
-            # eligibility and reference: none of that is ever on a CV. Stored
-            # raw and parsed in the worker, not here, so a parse problem can
-            # never stop a CV being queued.
-            "email_body": payload.TextBody,
             "reply_message_id": payload.original_message_id(),
             # Which house style the worker must build with. Null for everyone
             # except reseller accounts.

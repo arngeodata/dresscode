@@ -121,21 +121,35 @@ class ContentBlock(BaseModel):
     heading: Optional[str] = None   # None for items printed before the first sub-heading
     items: list[str] = []
 
-    # Indent level of each item, parallel to `items`: 0 is the outer bullet,
-    # 1 is nested one step in. Gary Howe (4 Dec 2026) is the case this exists
-    # for — his Key Achievements run three deep, employer then project then
-    # task, and with nowhere to record the third level the parser flattened
-    # the lot and stamped the employer's name onto the front of all eight of
-    # its children.
+    # Sub-groups nested inside this one. A block three levels deep — employer,
+    # then project, then task — puts its projects here, each holding its own
+    # tasks in `items`.
     #
-    # ADVISORY AND ADDITIVE. An absent, short or non-numeric entry means 0,
-    # so every CV parsed before this, and every flat list after it, renders
-    # exactly as it did. A builder that ignores the field is unaffected:
-    # `items` still holds every bullet, flat and in source order.
-    item_levels: list[int] = []
+    # THIS REPLACED A PARALLEL `item_levels` ARRAY, AND THE REASON MATTERS.
+    #
+    # That field asked the parser to write the bullets and then, separately,
+    # one integer per bullet describing its depth. On Gary Howe's CV
+    # (14 Dec 2026) the biggest block came back with 39 items and 41 integers,
+    # identically on two runs five days apart. Mapped back onto his CV, every
+    # error was a parent bullet that directly followed another parent bullet,
+    # and every parent that followed a run of children was correct. It was not
+    # miscounting: it was emitting the shape it expected — parent, run of
+    # children, parent, run of children — and forcing a list that breaks that
+    # rhythm into it. His twelve smaller blocks were all exact, because a list
+    # of four needs no shape imposing on it.
+    #
+    # A tree cannot express that mistake. Run lengths are not estimated: the
+    # array length IS the count. Two childless groups in a row are just two
+    # sibling blocks with empty `items`, which is unremarkable — whereas in a
+    # flat level sequence they are `0, 0` adjacent, which is the exact thing
+    # the parser would not write.
+    blocks: list["ContentBlock"] = []
 
     _coerce_items = field_validator("items", mode="before")(_none_to_list)
-    _coerce_levels = field_validator("item_levels", mode="before")(_none_to_list)
+    _coerce_blocks = field_validator("blocks", mode="before")(_none_to_list)
+
+
+ContentBlock.model_rebuild()
 
 
 class ExperienceEntry(BaseModel):
